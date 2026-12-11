@@ -65,6 +65,10 @@
 
 **IOX hosted MCP found (2026-12-11):** `https://cairn-offer-demo-ekmrgacjeq-ue.a.run.app/mcp` (server `cairn-offer-demo-discovery` 0.1.0, protocol 2025-06-18). It needs the read-only bearer (401 without it) and has one tool, `search_offers(intent)`. Checked from the Mac: `Home Tour` → `ofr_HOMETOURDEMO1`, `ceramic mug` → no_match. **So cairnblue can connect to IOX directly through Oasis Settings → Connections → custom MCP, and our handler doesn't need hosting.** Open question: IOX must approve storing the bearer in the Oasis connection, because their note said server-side only and "not an MCP connection". The live prompt is `docs/teammate_system_prompt.md`.
 
+**✅ LIVE iMessage round trip VERIFIED (2026-12-11):** the owner texted `Home Tour` from the registered iPhone, and cairnblue replied in the same thread with the IOX demo match. Path: Oasis connection (custom MCP, read-only bearer entered by the owner) → IOX `search_offers`. Setup: the connection was added in Settings → Connections and attached to cairnblue via Add tools ("Read + Write · Auto: Off"; the bearer is read-only and the server exposes only `search_offers`). cairnblue runs `docs/teammate_system_prompt.md`.
+- Offer-ID agreement: the iMessage reply shows the title only (by design). `ofr_HOMETOURDEMO1` was confirmed for the same server and phrase from the Mac (both HTTP and MCP). Agreement on the phone path itself still needs IOX's logs or the Oasis tool-call trace.
+- Still to report: `ceramic mug` from the phone (expect no-match).
+
 **Blockers (we need answers from other people):**
 1. **Oasis staff: what is the supported iMessage entry path?** The public docs give teammates Composio toolkits only (`composio_toolkits`). They document no custom HTTP tool, no per-agent MCP URL, no workflow HTTP action, and no iMessage trigger. Questions to ask:
    - Can a teammate call our HTTPS endpoint as a tool? If so, how are the URL and secret header configured?
