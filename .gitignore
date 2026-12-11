@@ -1,0 +1,21 @@
+# Secrets - NEVER commit real credentials
+.env
+.env.*
+!.env.example
+
+# Python / virtualenv
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# Runtime state & logs
+.state/
+*.log
+
+# OS
+.DS_Store
