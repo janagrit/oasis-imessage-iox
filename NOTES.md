@@ -69,6 +69,8 @@
 - Offer-ID agreement: the iMessage reply shows the title only (by design). `ofr_HOMETOURDEMO1` was confirmed for the same server and phrase from the Mac (both HTTP and MCP). Agreement on the phone path itself still needs IOX's logs or the Oasis tool-call trace.
 - **`ceramic mug` from the phone: ✅ no-match reply landed in the same thread.** Both checks in the IOX test pass on the iPhone.
 
+**GO-LIVE applied (2026-12-11):** Allyn (IOX) approved free-form shopper requests and dropping the "(IOX demo)" label, per the user. cairnblue's prompt is now `docs/teammate_prompt_golive.md`. Rollback: set `docs/teammate_system_prompt.md` again.
+
 **iMessage group chats: NOT working (2026-12-11).** In an all-iPhone group (owner, who is registered, plus one unregistered iPhone user plus cairnblue's number), nobody got a reply, the owner included. There were no pending approvals. Asked in the web chat, cairnblue said no group message reached it ("the only iMessage thread I see is ours"). So the Oasis channel isn't delivering group messages, despite the settings text. Question sent to Oasis support. Direct messages only work from phones registered in Oasis. Demo fallback: the owner's phone, or add judges as workspace members with their phones registered.
 
 **Blockers (we need answers from other people):**
