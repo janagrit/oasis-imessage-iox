@@ -47,6 +47,7 @@ class Settings:
     iox_api_style: str = "demo-discover"
     iox_discover_path: str = "/demo/discover"
     iox_event_tz: str = "UTC"
+    shop_allowed_intents: tuple[str, ...] | None = None
     shop_test_label: bool = True
     shop_session_ttl_sec: float = 1800.0
     shop_state_path: Path = PROJECT_ROOT / ".state" / "shop_sessions.json"
@@ -148,6 +149,7 @@ class Settings:
             iox_api_style=(os.getenv("IOX_API_STYLE", "").strip().lower() or "demo-discover"),
             iox_discover_path=os.getenv("IOX_DISCOVER_PATH", "").strip() or "/demo/discover",
             iox_event_tz=os.getenv("IOX_EVENT_TZ", "").strip() or "UTC",
+            shop_allowed_intents=tuple(p.strip() for p in os.getenv("SHOP_ALLOWED_INTENTS", "").split(",") if p.strip()) or None,
             shop_phase=(os.getenv("SHOP_PHASE", "").strip().lower() or "discovery"),
             shop_test_label=os.getenv("SHOP_TEST_LABEL", "").strip().lower() not in ("0", "false", "no", "off"),
             shop_session_ttl_sec=float(ttl_raw) if ttl_raw else 1800.0,

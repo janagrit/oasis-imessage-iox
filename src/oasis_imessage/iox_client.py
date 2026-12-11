@@ -30,12 +30,16 @@ class IoxError(RuntimeError):
     """IOX unreachable or returned something unusable. Message is safe to log (no secrets)."""
 
 
+class IoxAuthError(IoxError):
+    """HTTP 401/403: the reader credential was missing or not accepted. Never treat this as no-match."""
+
+
 @dataclass(frozen=True)
 class Offer:
     offer_id: str
     version: str
     item_title: str
-    price_display: str
+    price_display: str | None = None
     merchant_name: str | None = None
     claim_cutoff: str | None = None
     pickup_location: str | None = None
@@ -44,7 +48,7 @@ class Offer:
     state: str = "live"
 
     # Only what every IOX response carries. Optional fields are shown only when IOX sends them.
-    REQUIRED = ("offer_id", "version", "item_title", "price_display")
+    REQUIRED = ("offer_id", "version", "item_title")
 
     @classmethod
     def from_payload(cls, data: Any) -> Offer:
@@ -58,7 +62,7 @@ class Offer:
             offer_id=str(data["offer_id"]),
             version=str(data["version"]),
             item_title=str(data["item_title"]),
-            price_display=str(data["price_display"]),
+            price_display=_opt(data.get("price_display")),
             merchant_name=_opt(data.get("merchant_name")),
             claim_cutoff=_opt(data.get("claim_cutoff")),
             pickup_location=_opt(data.get("pickup_location")),
@@ -297,7 +301,7 @@ def parse_demo_discover(data: Any, tz: ZoneInfo) -> MatchResult:
     payload = {
         "offer_id": raw.get("offerId"),
         # The signature changes whenever signed terms change, so it identifies the version shown.
-        "version": raw.get("signature") or raw.get("keyId"),
+        "version": raw.get("signature") or raw.get("keyId") or raw.get("offerId"),
         "item_title": raw.get("title"),
         "price_display": price,
         "claim_cutoff": _fmt_expiry(raw.get("expiresAt"), tz),
@@ -340,6 +344,8 @@ class DemoDiscoverIoxClient:
             resp = self._http.get(self._path, params={"intent": query})
         except httpx.HTTPError as exc:
             raise IoxError(f"IOX request failed: {type(exc).__name__} on GET {self._path}") from None
+        if resp.status_code in (401, 403):
+            raise IoxAuthError(f"IOX GET {self._path} -> HTTP {resp.status_code} (reader credential missing or not accepted)")
         if resp.status_code != 200:
             raise IoxError(f"IOX GET {self._path} -> HTTP {resp.status_code}")
         try:

@@ -73,11 +73,11 @@ def test_errors_are_safe() -> None:
 def test_end_to_end_reply_text(tmp_path: Path) -> None:
     flow = ShopFlow(client(MATCH), SessionStore(tmp_path / "s.json"), id_salt="x")
     reply = flow.handle("I need a camp stove", thread_id="t1")
-    assert reply == "(IOX test) Demo camp stove\nPrice: $89.99\nOffer ends: Jan 10, 2027 6:43 PM UTC"
+    assert reply == "(IOX demo) Demo camp stove\nPrice: $89.99\nOffer ends: Jan 10, 2027 6:43 PM UTC"
     assert "signature" not in reply and "a" * 10 not in reply and "Pickup" not in reply
 
     no = ShopFlow(client(NO_MATCH), SessionStore(tmp_path / "n.json"), id_salt="x")
-    assert no.handle("ceramic mug", thread_id="t1") == "(IOX test) I couldn't find a live offer for that right now."
+    assert no.handle("ceramic mug", thread_id="t1") == "(IOX demo) I couldn't find a live offer for that right now."
 
 
 def test_phone_number_not_sent_in_query(tmp_path: Path) -> None:
@@ -92,3 +92,40 @@ def test_free_and_thousands() -> None:
     assert client(free).match_intent("x", {}).offer.price_display == "Free"
     big = {**MATCH, "offers": [{**MATCH["offers"][0], "offerPrice": 1250, "basePrice": 1250}]}
     assert client(big).match_intent("x", {}).offer.price_display == "$1,250.00"
+
+
+# ---- IOX hosted HTTP discovery test plan (Home Tour / ceramic mug) ------------------------
+HOME_TOUR = {"mode": "demo", "outcome": "match", "offers": [{"offerId": "ofr_HOMETOURDEMO1", "title": "Home Tour (demo)"}]}
+ALLOWED = ("Home Tour", "ceramic mug")
+
+
+def test_home_tour_match_without_price_renders_title_only(tmp_path: Path) -> None:
+    seen: list[httpx.Request] = []
+    flow = ShopFlow(client(HOME_TOUR, seen), SessionStore(tmp_path / "s.json"), id_salt="x", allowed_intents=ALLOWED)
+    reply = flow.handle("home tour", thread_id="t1")
+    assert reply == "(IOX demo) Home Tour (demo)"
+    assert flow.last_result == {"sent_to_iox": True, "outcome": "match", "offer_id": "ofr_HOMETOURDEMO1"}
+    assert seen[0].url.params["intent"] == "Home Tour"  # canonical synthetic phrase, not the raw message
+    for word in ("Pickup", "CLAIM", "ticket", "checkout", "Wallet"):
+        assert word not in reply
+
+
+def test_only_synthetic_phrases_reach_iox(tmp_path: Path) -> None:
+    seen: list[httpx.Request] = []
+    flow = ShopFlow(client(HOME_TOUR, seen), SessionStore(tmp_path / "s.json"), id_salt="x", allowed_intents=ALLOWED)
+    reply = flow.handle("I'm looking for a print, call 917 555 0123", thread_id="t1")
+    assert seen == [] and flow.last_result == {"sent_to_iox": False}
+    assert "Home Tour, ceramic mug" in reply
+
+
+def test_ceramic_mug_no_match(tmp_path: Path) -> None:
+    flow = ShopFlow(client(NO_MATCH), SessionStore(tmp_path / "s.json"), id_salt="x", allowed_intents=ALLOWED)
+    assert flow.handle("Ceramic mug.", thread_id="t1") == "(IOX demo) I couldn't find a live offer for that right now."
+    assert flow.last_result["outcome"] == "no_match"
+
+
+def test_401_is_not_reported_as_no_match(tmp_path: Path) -> None:
+    flow = ShopFlow(client({}, status=401), SessionStore(tmp_path / "s.json"), id_salt="x", allowed_intents=ALLOWED)
+    reply = flow.handle("Home Tour", thread_id="t1")
+    assert "didn't accept our access" in reply and "couldn't find a live offer" not in reply
+    assert flow.last_result == {"sent_to_iox": True, "error": "auth"}

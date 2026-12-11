@@ -55,6 +55,12 @@
 
 **Rehearsal mode (2026-12-11):** without the IOX URL, cairnblue runs `docs/teammate_prompt_rehearsal.md`: one fixed demo offer (IOX's synthetic "Demo camp stove", $89.99), with every reply labeled "(rehearsal, not live IOX)". **Live IOX is not verified.** Go-live steps are in `docs/HANDOFF_when_iox_url_arrives.md`.
 
+**IOX hosted HTTP discovery test (2026-12-11):** route is cairnblue → **our server-side handler** → `GET https://cairn-offer-demo-ekmrgacjeq-ue.a.run.app/demo/discover?intent=…` with the read-only bearer. Test phrases only: `Home Tour` (expect `offerId` `ofr_HOMETOURDEMO1`) and `ceramic mug` (expect no_match).
+- Code: `SHOP_ALLOWED_INTENTS` makes sure only those exact phrases reach IOX. A 401/403 gives its own reply ("didn't accept our access"), never no-match. The label is "(IOX demo)". Price is optional. `shop_server probe` checks handler → IOX with a sanitized report.
+- Checked: hosted IOX is reachable from this Mac. A request without a token returns HTTP 401, as expected.
+- Waiting on: the read-only bearer (secure channel), and a **public address for our handler** so cairnblue can call it (tunnel blocked/declined; needs a cloud host).
+- Secret store / runtime identity today: `.env` on the owner's Mac (mode 600, gitignored), and the process runs as the owner's macOS user. A hosted deploy should use the platform's secret manager instead.
+
 **Blockers (we need answers from other people):**
 1. **Oasis staff: what is the supported iMessage entry path?** The public docs give teammates Composio toolkits only (`composio_toolkits`). They document no custom HTTP tool, no per-agent MCP URL, no workflow HTTP action, and no iMessage trigger. Questions to ask:
    - Can a teammate call our HTTPS endpoint as a tool? If so, how are the URL and secret header configured?

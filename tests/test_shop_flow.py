@@ -233,7 +233,7 @@ LIVE_OFFER = {
 def test_discovery_match_is_labeled_and_offers_no_claim(tmp_path: Path) -> None:
     flow, seen = _live_discovery(tmp_path, {"status": "match", "offer": LIVE_OFFER})
     reply = flow.handle(ASK, thread_id="t1")
-    assert reply.startswith("(IOX test) ")
+    assert reply.startswith("(IOX demo) ")
     assert "Dashboard Merchant: Test print" in reply and "Table 4" in reply
     assert "CLAIM" not in reply
     assert [r.method for r in seen] == ["POST"] and seen[0].url.path == "/match-intent"  # no getOffer read-back
@@ -241,7 +241,7 @@ def test_discovery_match_is_labeled_and_offers_no_claim(tmp_path: Path) -> None:
 
 def test_discovery_no_match(tmp_path: Path) -> None:
     flow, _ = _live_discovery(tmp_path, {"status": "no_match"})
-    assert flow.handle("coffee?", thread_id="t1") == "(IOX test) I couldn't find a live offer for that right now."
+    assert flow.handle("coffee?", thread_id="t1") == "(IOX demo) I couldn't find a live offer for that right now."
 
 
 def test_discovery_never_claims_or_issues_wallet(tmp_path: Path) -> None:

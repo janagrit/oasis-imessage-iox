@@ -3,6 +3,7 @@
   python -m oasis_imessage.shop_server serve      # POST /tools/shop for the Oasis teammate
   python -m oasis_imessage.shop_server rehearse   # local, labeled rehearsal in the terminal
   python -m oasis_imessage.shop_server init-secrets  # fill missing secrets in .env (never printed)
+  python -m oasis_imessage.shop_server probe     # send the 2 synthetic phrases to hosted IOX, sanitized report
 
 With IOX_BASE_URL + IOX_SERVICE_KEY set, live IOX is used. Otherwise the mock IOX runs and
 every reply is prefixed "(rehearsal, not live IOX)".
@@ -68,9 +69,40 @@ def init_secrets(env_path: Path = DEFAULT_ENV_PATH) -> list[str]:
     return added
 
 
+EXPECTED_MATCH_ID = "ofr_HOMETOURDEMO1"
+
+
+def probe(settings: Settings, iox: IoxApi) -> int:
+    """Handler -> hosted IOX check with only the two synthetic phrases. Prints no tokens or raw bodies."""
+    if iox.is_rehearsal:
+        print("FAIL IOX_BASE_URL and IOX_SERVICE_KEY must both be set in .env (bearer via secure channel only)")
+        return 1
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        flow = ShopFlow(iox, SessionStore(Path(tmp) / "probe.json"), id_salt="probe",
+                        allowed_intents=("Home Tour", "ceramic mug"))
+        ok = True
+        for phrase, want in (("Home Tour", "match"), ("ceramic mug", "no_match")):
+            reply = flow.handle(phrase, thread_id=f"probe-{phrase}")
+            r = flow.last_result
+            got = r.get("outcome") or r.get("error")
+            line = f"{phrase!r}: outcome={got}"
+            if want == "match":
+                agree = r.get("offer_id") == EXPECTED_MATCH_ID
+                line += f" offer_id={r.get('offer_id')} matches_expected={agree}"
+                ok &= got == "match" and agree
+            else:
+                ok &= got == "no_match"
+            print(("OK   " if got == want else "FAIL ") + line)
+            print("     reply: " + reply.replace("\n", " / "))
+    print("PASS handler -> IOX" if ok else "FAIL handler -> IOX (see above; 'auth' = HTTP 401/403 reader credential)")
+    return 0 if ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="oasis_imessage.shop_server")
-    parser.add_argument("command", choices=["serve", "rehearse", "init-secrets"])
+    parser.add_argument("command", choices=["serve", "rehearse", "init-secrets", "probe"])
     args = parser.parse_args(argv)
 
     if args.command == "init-secrets":
@@ -91,6 +123,9 @@ def main(argv: list[str] | None = None) -> int:
         logger.error("Startup failed: %s", exc)
         return 1
 
+    if args.command == "probe":
+        return probe(settings, iox)
+
     if args.command == "rehearse":
         salt = settings.shop_id_salt or "local-rehearsal"
         flow = ShopFlow(iox, SessionStore(settings.shop_state_path.with_name("rehearsal_sessions.json")), id_salt=salt,
@@ -107,7 +142,7 @@ def main(argv: list[str] | None = None) -> int:
         logger.warning("MCP_PATH_TOKEN not set: the custom-connector endpoint /mcp/... is disabled")
     flow = ShopFlow(iox, SessionStore(settings.shop_state_path), id_salt=settings.shop_id_salt,
                     session_ttl_sec=settings.shop_session_ttl_sec, phase=settings.shop_phase,
-                    test_label=settings.shop_test_label)
+                    test_label=settings.shop_test_label, allowed_intents=settings.shop_allowed_intents)
     logger.info("Shop phase=%s (discovery = offer matching only; no claim, getOffer or Wallet)", settings.shop_phase)
     logger.info("Serving on port %d: POST /tools/shop%s", settings.port,
                 " and POST /mcp/<MCP_PATH_TOKEN> (connector URL = public base + /mcp/ + token from .env)" if settings.mcp_path_token else "")

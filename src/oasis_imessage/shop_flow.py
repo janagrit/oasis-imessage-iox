@@ -26,19 +26,20 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from oasis_imessage.iox_client import ClaimResult, IoxApi, IoxError, Offer
+from oasis_imessage.iox_client import ClaimResult, IoxApi, IoxAuthError, IoxError, Offer
 from oasis_imessage.redaction import redact_text
 
 logger = logging.getLogger(__name__)
 
 REHEARSAL_PREFIX = "(rehearsal, not live IOX) "
-LIVE_TEST_PREFIX = "(IOX test) "
+LIVE_TEST_PREFIX = "(IOX demo) "
 PHASES = ("discovery", "full")
 MSG_CLAIM_NOT_YET = "Claiming isn't available yet. This is a test of offer discovery only."
 _CLAIM_RE = re.compile(r"^\s*claim\s*(?:#?\s*1)?\s*[.!]*\s*$", re.IGNORECASE)
 _PASS_RE = re.compile(r"^\s*(pass|wallet|link)\s*[.!?]*\s*$", re.IGNORECASE)
 
 MSG_IOX_DOWN = "Sorry, I can't reach the offers system right now. Please try again in a minute."
+MSG_IOX_AUTH = "Sorry, the offers system didn't accept our access just now, so I couldn't check for offers."
 MSG_NOTHING_TO_CLAIM = "There's no active offer to claim yet. Tell me what you're looking for and I'll check."
 MSG_SESSION_EXPIRED = "That offer list expired. Send your request again and I'll check what's live now."
 _STATE_MESSAGES = {
@@ -94,6 +95,7 @@ class ShopFlow:
         clock: Any = time.time,
         phase: str = "discovery",
         test_label: bool = True,
+        allowed_intents: tuple[str, ...] | None = None,
     ) -> None:
         """phase="discovery" (IOX milestone 1): matchIntent only. No getOffer, CLAIM or Wallet calls.
         phase="full": Discover -> Review -> Claim -> pass link."""
@@ -101,6 +103,9 @@ class ShopFlow:
             raise ValueError(f"phase must be one of {PHASES}")
         self._phase = phase
         self._test_label = test_label
+        # Test mode: only these exact synthetic phrases may be sent to IOX (no real shopper text).
+        self._allowed = {_norm(p): p for p in allowed_intents} if allowed_intents else None
+        self.last_result: dict[str, Any] = {}
         if not id_salt:
             raise ValueError("ShopFlow needs a non-empty id_salt (SHOP_ID_SALT or OASIS_WEBHOOK_SECRET)")
         self._iox = iox
@@ -149,13 +154,27 @@ class ShopFlow:
         return self._discover(text, tkey, hints)
 
     def _discover(self, text: str, tkey: str, hints: dict[str, Any]) -> str:
+        if self._allowed is not None:
+            phrase = self._allowed.get(_norm(text))
+            if phrase is None:
+                self.last_result = {"sent_to_iox": False}
+                logger.info("Message not in the test phrase allowlist; not sent to IOX")
+                return "This test only checks these phrases: " + ", ".join(self._allowed.values()) + "."
+            text, hints = phrase, {}
         try:
             # Never send shopper phone numbers to IOX, even if typed into the message.
             result = self._iox.match_intent(redact_text(text), hints)
+        except IoxAuthError as exc:
+            self.last_result = {"sent_to_iox": True, "error": "auth"}
+            logger.error("IOX match failed: %s", exc)
+            return MSG_IOX_AUTH
         except IoxError as exc:
+            self.last_result = {"sent_to_iox": True, "error": "unavailable"}
             logger.error("IOX match failed: %s", exc)
             return MSG_IOX_DOWN
-        logger.info("IOX match status=%s", result.status)
+        self.last_result = {"sent_to_iox": True, "outcome": result.status,
+                            "offer_id": result.offer.offer_id if result.offer else None}
+        logger.info("IOX match status=%s offer_id=%s", result.status, self.last_result["offer_id"])
 
         if result.status == "clarify":
             return result.question or "Could you tell me a bit more about what you're looking for?"
@@ -212,11 +231,16 @@ class ShopFlow:
         return hmac.new(self._salt, f"{kind}:{value}".encode("utf-8"), hashlib.sha256).hexdigest()
 
 
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[.!?]+$", "", (text or "").strip())).lower()
+
+
 # ---- rendering (IOX fields only) ----------------------------------------------------------
 def render_offer(offer: Offer, *, claimable: bool = True) -> str:
     """Only fields IOX actually returned; a missing field is left out, never filled in."""
     lines = [f"{offer.merchant_name}: {offer.item_title}" if offer.merchant_name else offer.item_title]
-    lines.append(f"Price: {offer.price_display}")
+    if offer.price_display:
+        lines.append(f"Price: {offer.price_display}")
     if offer.claim_cutoff:
         lines.append(f"Offer ends: {offer.claim_cutoff}")
     if offer.pickup_location:
