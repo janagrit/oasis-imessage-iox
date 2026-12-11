@@ -58,8 +58,9 @@
 **IOX hosted HTTP discovery test (2026-12-11):** route is cairnblue → **our server-side handler** → `GET https://cairn-offer-demo-ekmrgacjeq-ue.a.run.app/demo/discover?intent=…` with the read-only bearer. Test phrases only: `Home Tour` (expect `offerId` `ofr_HOMETOURDEMO1`) and `ceramic mug` (expect no_match).
 - **Updated note (full response shape):** discovery reply = `(IOX demo) <returned title>` **only**. No price (there's no currency field, so IOX asks us not to assume one; this overrides the earlier "USD only" display for this test), and no expiresAt (it isn't a claim cutoff). Signing metadata is never shown. Outcomes are match / no_match only. 400 → "send a short request" (never no-match). Blank or >250-character input is not sent. Other status, bad JSON or network errors are reported as a test failure with the HTTP status.
 - Code: `SHOP_ALLOWED_INTENTS` makes sure only those exact phrases reach IOX. A 401/403 gives its own reply ("didn't accept our access"), never no-match. The label is "(IOX demo)". Price is optional. `shop_server probe` checks handler → IOX with a sanitized report.
+- **PASS (2026-12-11 14:48 ET): handler → hosted IOX with the reader bearer.** `Home Tour` → 200 match, `offerId` = `ofr_HOMETOURDEMO1` (agrees), title "Home Tour (synthetic demo)". `ceramic mug` → 200 no_match. No token in any output. **The iPhone round trip is NOT verified yet**, because cairnblue can't reach the handler until it's hosted publicly.
 - Checked: hosted IOX is reachable from this Mac. A request without a token returns HTTP 401, as expected.
-- Waiting on: the read-only bearer (secure channel), and a **public address for our handler** so cairnblue can call it (tunnel blocked/declined; needs a cloud host).
+- Waiting on: a **public address for our handler** so cairnblue can call it (tunnel blocked/declined; needs a cloud host).
 - Secret store / runtime identity today: `.env` on the owner's Mac (mode 600, gitignored), and the process runs as the owner's macOS user. A hosted deploy should use the platform's secret manager instead.
 
 **Blockers (we need answers from other people):**
