@@ -87,7 +87,7 @@ def probe(settings: Settings, iox: IoxApi) -> int:
             reply = flow.handle(phrase, thread_id=f"probe-{phrase}")
             r = flow.last_result
             got = r.get("outcome") or r.get("error")
-            line = f"{phrase!r}: outcome={got}"
+            line = f"{phrase!r}: outcome={got}" + (f" http_status={r['http_status']}" if r.get("http_status") else "")
             if want == "match":
                 agree = r.get("offer_id") == EXPECTED_MATCH_ID
                 line += f" offer_id={r.get('offer_id')} matches_expected={agree}"
@@ -96,7 +96,7 @@ def probe(settings: Settings, iox: IoxApi) -> int:
                 ok &= got == "no_match"
             print(("OK   " if got == want else "FAIL ") + line)
             print("     reply: " + reply.replace("\n", " / "))
-    print("PASS handler -> IOX" if ok else "FAIL handler -> IOX (see above; 'auth' = HTTP 401/403 reader credential)")
+    print("PASS handler -> IOX" if ok else "FAIL handler -> IOX (see above: auth = 401 reader bearer; bad_request = 400; test_failure = other status/JSON/network)")
     return 0 if ok else 1
 
 

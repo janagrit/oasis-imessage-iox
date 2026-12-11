@@ -26,7 +26,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from oasis_imessage.iox_client import ClaimResult, IoxApi, IoxAuthError, IoxError, Offer
+from oasis_imessage.iox_client import ClaimResult, IoxApi, IoxAuthError, IoxBadRequestError, IoxError, Offer
 from oasis_imessage.redaction import redact_text
 
 logger = logging.getLogger(__name__)
@@ -39,6 +39,8 @@ _CLAIM_RE = re.compile(r"^\s*claim\s*(?:#?\s*1)?\s*[.!]*\s*$", re.IGNORECASE)
 _PASS_RE = re.compile(r"^\s*(pass|wallet|link)\s*[.!?]*\s*$", re.IGNORECASE)
 
 MSG_IOX_DOWN = "Sorry, I can't reach the offers system right now. Please try again in a minute."
+MAX_INTENT_CHARS = 250
+MSG_SHORT_PHRASE = "Please send a short request (up to 250 characters) so I can check for offers."
 MSG_IOX_AUTH = "Sorry, the offers system didn't accept our access just now, so I couldn't check for offers."
 MSG_NOTHING_TO_CLAIM = "There's no active offer to claim yet. Tell me what you're looking for and I'll check."
 MSG_SESSION_EXPIRED = "That offer list expired. Send your request again and I'll check what's live now."
@@ -161,15 +163,22 @@ class ShopFlow:
                 logger.info("Message not in the test phrase allowlist; not sent to IOX")
                 return "This test only checks these phrases: " + ", ".join(self._allowed.values()) + "."
             text, hints = phrase, {}
+        if not text.strip() or len(text) > MAX_INTENT_CHARS:
+            self.last_result = {"sent_to_iox": False, "error": "intent_length"}
+            return MSG_SHORT_PHRASE
         try:
             # Never send shopper phone numbers to IOX, even if typed into the message.
             result = self._iox.match_intent(redact_text(text), hints)
         except IoxAuthError as exc:
-            self.last_result = {"sent_to_iox": True, "error": "auth"}
+            self.last_result = {"sent_to_iox": True, "error": "auth", "http_status": exc.status}
             logger.error("IOX match failed: %s", exc)
             return MSG_IOX_AUTH
+        except IoxBadRequestError as exc:
+            self.last_result = {"sent_to_iox": True, "error": "bad_request", "http_status": 400}
+            logger.error("IOX match failed: %s", exc)
+            return MSG_SHORT_PHRASE
         except IoxError as exc:
-            self.last_result = {"sent_to_iox": True, "error": "unavailable"}
+            self.last_result = {"sent_to_iox": True, "error": "test_failure", "http_status": exc.status}
             logger.error("IOX match failed: %s", exc)
             return MSG_IOX_DOWN
         self.last_result = {"sent_to_iox": True, "outcome": result.status,
@@ -186,8 +195,9 @@ class ShopFlow:
         if offer.state != "live":
             return _STATE_MESSAGES.get(offer.state, "That offer isn't available right now.")
         if self._phase == "discovery":
-            # Milestone 1: show IOX's match as returned. No getOffer read-back, no claim session.
-            return render_offer(offer, claimable=False)
+            # Discovery test: the returned title only. Price has no currency field and expiresAt is not a
+            # claim cutoff, so neither is shown; never turn metadata into ticket/pickup/pass claims.
+            return offer.item_title
         # Read back the IOX-confirmed version so the thread always shows what IOX holds.
         try:
             confirmed = self._iox.get_offer(offer.offer_id)

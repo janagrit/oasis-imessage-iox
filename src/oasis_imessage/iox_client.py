@@ -29,6 +29,14 @@ CLAIM_STATE_STATUSES = frozenset({"expired", "sold_out", "closed", "stale"})
 class IoxError(RuntimeError):
     """IOX unreachable or returned something unusable. Message is safe to log (no secrets)."""
 
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class IoxBadRequestError(IoxError):
+    """HTTP 400: intent blank or over 250 characters. Never treat this as no-match."""
+
 
 class IoxAuthError(IoxError):
     """HTTP 401/403: the reader credential was missing or not accepted. Never treat this as no-match."""
@@ -284,12 +292,13 @@ def parse_demo_discover(data: Any, tz: ZoneInfo) -> MatchResult:
         raise IoxError("IOX discover response is not an object")
     outcome = str(data.get("outcome") or "").lower()
     offers = data.get("offers") if isinstance(data.get("offers"), list) else []
-    if outcome == "no_match" or (outcome == "match" and not offers):
+    # Branch only on match / no_match (no clarify outcome exists in the tested contract).
+    if outcome == "no_match":
         return MatchResult(status="no_match")
-    if outcome == "clarify":
-        return MatchResult(status="clarify", question=_opt(data.get("question")))
     if outcome != "match":
         raise IoxError(f"IOX discover returned unknown outcome {outcome!r}")
+    if not offers:
+        raise IoxError("IOX discover returned match with no offers")
 
     raw = offers[0]  # milestone 1: one live offer
     if not isinstance(raw, dict):
@@ -345,9 +354,11 @@ class DemoDiscoverIoxClient:
         except httpx.HTTPError as exc:
             raise IoxError(f"IOX request failed: {type(exc).__name__} on GET {self._path}") from None
         if resp.status_code in (401, 403):
-            raise IoxAuthError(f"IOX GET {self._path} -> HTTP {resp.status_code} (reader credential missing or not accepted)")
+            raise IoxAuthError(f"IOX GET {self._path} -> HTTP {resp.status_code} (reader credential missing or not accepted)", resp.status_code)
+        if resp.status_code == 400:
+            raise IoxBadRequestError(f"IOX GET {self._path} -> HTTP 400 (intent blank or over 250 characters)", 400)
         if resp.status_code != 200:
-            raise IoxError(f"IOX GET {self._path} -> HTTP {resp.status_code}")
+            raise IoxError(f"IOX GET {self._path} -> HTTP {resp.status_code}", resp.status_code)
         try:
             body = resp.json()
         except ValueError:

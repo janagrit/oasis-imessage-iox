@@ -73,8 +73,9 @@ def test_errors_are_safe() -> None:
 def test_end_to_end_reply_text(tmp_path: Path) -> None:
     flow = ShopFlow(client(MATCH), SessionStore(tmp_path / "s.json"), id_salt="x")
     reply = flow.handle("I need a camp stove", thread_id="t1")
-    assert reply == "(IOX demo) Demo camp stove\nPrice: $89.99\nOffer ends: Jan 10, 2027 6:43 PM UTC"
-    assert "signature" not in reply and "a" * 10 not in reply and "Pickup" not in reply
+    assert reply == "(IOX demo) Demo camp stove"  # title only: no synthetic price, expiry or signing metadata
+    for leak in ("89.99", "$", "2027", "signature", "a" * 10, "plat_1", "Cairn Blue", "DEMO-1001", "Pickup"):
+        assert leak not in reply
 
     no = ShopFlow(client(NO_MATCH), SessionStore(tmp_path / "n.json"), id_salt="x")
     assert no.handle("ceramic mug", thread_id="t1") == "(IOX demo) I couldn't find a live offer for that right now."
@@ -128,4 +129,40 @@ def test_401_is_not_reported_as_no_match(tmp_path: Path) -> None:
     flow = ShopFlow(client({}, status=401), SessionStore(tmp_path / "s.json"), id_salt="x", allowed_intents=ALLOWED)
     reply = flow.handle("Home Tour", thread_id="t1")
     assert "didn't accept our access" in reply and "couldn't find a live offer" not in reply
-    assert flow.last_result == {"sent_to_iox": True, "error": "auth"}
+    assert flow.last_result == {"sent_to_iox": True, "error": "auth", "http_status": 401}
+
+
+
+def test_400_asks_for_short_phrase_not_no_match(tmp_path: Path) -> None:
+    flow = ShopFlow(client({}, status=400), SessionStore(tmp_path / "s.json"), id_salt="x")
+    reply = flow.handle("camp stove", thread_id="t1")
+    assert "short request" in reply and "couldn't find" not in reply
+    assert flow.last_result == {"sent_to_iox": True, "error": "bad_request", "http_status": 400}
+
+
+def test_overlong_or_blank_intent_never_sent(tmp_path: Path) -> None:
+    seen: list[httpx.Request] = []
+    flow = ShopFlow(client(NO_MATCH, seen), SessionStore(tmp_path / "s.json"), id_salt="x")
+    assert "short request" in flow.handle("x" * 251, thread_id="t1")
+    assert "short request" in flow.handle("   ", thread_id="t1")
+    assert seen == []
+
+
+@pytest.mark.parametrize("status", [404, 500, 502])
+def test_other_status_is_a_test_failure(tmp_path: Path, status: int) -> None:
+    flow = ShopFlow(client({}, status=status), SessionStore(tmp_path / "s.json"), id_salt="x")
+    assert "can't reach the offers system" in flow.handle("camp stove", thread_id="t1")
+    assert flow.last_result == {"sent_to_iox": True, "error": "test_failure", "http_status": status}
+
+
+def test_invalid_json_and_odd_outcomes_are_failures() -> None:
+    def bad_json(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html>")
+
+    c = DemoDiscoverIoxClient("https://iox.invalid", "t", transport=httpx.MockTransport(bad_json))
+    with pytest.raises(IoxError):
+        c.match_intent("x", {})
+    with pytest.raises(IoxError):
+        client({"mode": "demo", "outcome": "match", "offers": []}).match_intent("x", {})
+    with pytest.raises(IoxError):
+        client({"mode": "demo", "outcome": "clarify", "offers": []}).match_intent("x", {})

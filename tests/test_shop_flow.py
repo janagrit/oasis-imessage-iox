@@ -234,7 +234,7 @@ def test_discovery_match_is_labeled_and_offers_no_claim(tmp_path: Path) -> None:
     flow, seen = _live_discovery(tmp_path, {"status": "match", "offer": LIVE_OFFER})
     reply = flow.handle(ASK, thread_id="t1")
     assert reply.startswith("(IOX demo) ")
-    assert "Dashboard Merchant: Test print" in reply and "Table 4" in reply
+    assert reply == "(IOX demo) Test print"  # discovery test: title only
     assert "CLAIM" not in reply
     assert [r.method for r in seen] == ["POST"] and seen[0].url.path == "/match-intent"  # no getOffer read-back
 
