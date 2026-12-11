@@ -53,6 +53,8 @@
 → Implemented as `DemoDiscoverIoxClient` (`IOX_API_STYLE=demo-discover`, the default) and tested with IOX's own examples in `tests/test_iox_demo_discover.py`. The reply shows only title, price in USD (`$89.99`; **USD only, confirmed 2026-12-11**; "was $X" if `basePrice` is higher) and "Offer ends" (`expiresAt` in `IOX_EVENT_TZ`). The signature is used as the offer version but is never shown or verified.
 **Gaps vs. the brief (ask IOX):** no pickup place/time, no merchant display name (only `issuer` with a merchant ID), no details/Base44 link, and no "clarify" outcome. Is `expiresAt` the claim cutoff? `delivery.checkout: true` conflicts with "no checkout in this build". Also, the shopper's text goes in the URL query string, where it lands in access logs, so POST would be better. What MCP tool name and schema will the hosted version have?
 
+**Rehearsal mode (2026-12-11):** without the IOX URL, cairnblue runs `docs/teammate_prompt_rehearsal.md`: one fixed demo offer (IOX's synthetic "Demo camp stove", $89.99), with every reply labeled "(rehearsal, not live IOX)". **Live IOX is not verified.** Go-live steps are in `docs/HANDOFF_when_iox_url_arrives.md`.
+
 **Blockers (we need answers from other people):**
 1. **Oasis staff: what is the supported iMessage entry path?** The public docs give teammates Composio toolkits only (`composio_toolkits`). They document no custom HTTP tool, no per-agent MCP URL, no workflow HTTP action, and no iMessage trigger. Questions to ask:
    - Can a teammate call our HTTPS endpoint as a tool? If so, how are the URL and secret header configured?
