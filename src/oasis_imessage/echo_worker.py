@@ -15,7 +15,9 @@ from oasis_imessage.state import ProcessedMessageStore
 
 logger = logging.getLogger(__name__)
 
-_NON_HUMAN_SENDER_TYPES = frozenset({"agent", "assistant", "bot", "system", "tool"})
+_NON_HUMAN_SENDER_TYPES = frozenset({"agent", "assistant", "bot", "system", "tool", "chief_of_staff"})
+# Oasis marks built-in/onboarding posts with message_type="system" (seen in live discovery 2026-12-11).
+_NON_HUMAN_MESSAGE_TYPES = frozenset({"system"})
 
 
 def order_messages_chronologically(messages: list[NormalizedMessage]) -> list[NormalizedMessage]:
@@ -74,6 +76,9 @@ class EchoWorker:
 
     def _is_outbound_or_self(self, msg: NormalizedMessage) -> bool:
         if msg.sender_type in _NON_HUMAN_SENDER_TYPES:
+            return True
+        message_type = msg.raw.get("message_type")
+        if isinstance(message_type, str) and message_type.lower() in _NON_HUMAN_MESSAGE_TYPES:
             return True
         if msg.sender_id and msg.sender_id in self._settings.oasis_self_sender_ids:
             return True

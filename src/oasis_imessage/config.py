@@ -35,6 +35,25 @@ class Settings:
     state_path: Path = DEFAULT_STATE_PATH
     webhook_secret: str | None = field(repr=False, default=None)
     port: int = 8080
+    # IOX shopping flow (routes are PROPOSED until confirmed with IOX)
+    iox_base_url: str | None = None
+    iox_service_key: str | None = field(repr=False, default=None)
+    iox_match_path: str = "/match-intent"
+    iox_claim_path: str = "/claims"
+    iox_offer_path: str = "/offers/{offer_id}"
+    shop_id_salt: str | None = field(repr=False, default=None)
+    mcp_path_token: str | None = field(repr=False, default=None)
+    shop_phase: str = "discovery"
+    iox_api_style: str = "demo-discover"
+    iox_discover_path: str = "/demo/discover"
+    iox_event_tz: str = "UTC"
+    shop_test_label: bool = True
+    shop_session_ttl_sec: float = 1800.0
+    shop_state_path: Path = PROJECT_ROOT / ".state" / "shop_sessions.json"
+
+    @property
+    def iox_is_live(self) -> bool:
+        return bool(self.iox_base_url and self.iox_service_key)
 
     @property
     def secrets(self) -> tuple[str, ...]:
@@ -43,6 +62,12 @@ class Settings:
             items.append(self.oasis_api_key)
         if self.webhook_secret:
             items.append(self.webhook_secret)
+        if self.iox_service_key:
+            items.append(self.iox_service_key)
+        if self.shop_id_salt:
+            items.append(self.shop_id_salt)
+        if self.mcp_path_token:
+            items.append(self.mcp_path_token)
         return tuple(items)
 
     @classmethod
@@ -93,6 +118,13 @@ class Settings:
         port_raw = os.getenv("PORT", "").strip()
         port = int(port_raw) if port_raw else 8080
 
+        if os.getenv("WALLETWALLET_API_KEY", "").strip():
+            # Pass issuance belongs to the IOX backend; this build must never hold that key.
+            raise ValueError("WALLETWALLET_API_KEY must not be set here; Wallet issuance stays on the IOX side")
+
+        shop_state_raw = os.getenv("SHOP_STATE_PATH", "").strip()
+        ttl_raw = os.getenv("SHOP_SESSION_TTL_SEC", "").strip()
+
         return cls(
             oasis_api_key=api_key,
             oasis_base_url=base_url,
@@ -106,4 +138,18 @@ class Settings:
             state_path=state_path,
             webhook_secret=webhook_secret,
             port=port,
+            iox_base_url=os.getenv("IOX_BASE_URL", "").strip() or None,
+            iox_service_key=os.getenv("IOX_SERVICE_KEY", "").strip() or None,
+            iox_match_path=os.getenv("IOX_MATCH_PATH", "").strip() or "/match-intent",
+            iox_claim_path=os.getenv("IOX_CLAIM_PATH", "").strip() or "/claims",
+            iox_offer_path=os.getenv("IOX_OFFER_PATH", "").strip() or "/offers/{offer_id}",
+            shop_id_salt=os.getenv("SHOP_ID_SALT", "").strip() or webhook_secret,
+            mcp_path_token=os.getenv("MCP_PATH_TOKEN", "").strip() or None,
+            iox_api_style=(os.getenv("IOX_API_STYLE", "").strip().lower() or "demo-discover"),
+            iox_discover_path=os.getenv("IOX_DISCOVER_PATH", "").strip() or "/demo/discover",
+            iox_event_tz=os.getenv("IOX_EVENT_TZ", "").strip() or "UTC",
+            shop_phase=(os.getenv("SHOP_PHASE", "").strip().lower() or "discovery"),
+            shop_test_label=os.getenv("SHOP_TEST_LABEL", "").strip().lower() not in ("0", "false", "no", "off"),
+            shop_session_ttl_sec=float(ttl_raw) if ttl_raw else 1800.0,
+            shop_state_path=Path(shop_state_raw) if shop_state_raw else PROJECT_ROOT / ".state" / "shop_sessions.json",
         )

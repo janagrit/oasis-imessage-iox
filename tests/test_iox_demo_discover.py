@@ -1,0 +1,94 @@
+"""IOX demo discovery contract, using the example responses IOX sent (synthetic offer, redacted signature)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import httpx
+import pytest
+
+from oasis_imessage.iox_client import DemoDiscoverIoxClient, IoxError
+from oasis_imessage.shop_flow import SessionStore, ShopFlow
+
+MATCH = {"mode": "demo", "outcome": "match", "offers": [{
+    "offerId": "off_demo_example", "productSku": "DEMO-1001", "title": "Demo camp stove",
+    "offerPrice": 89.99, "basePrice": 89.99, "expiresAt": "2027-01-10T18:43:38.166Z",
+    "delivery": {"wallet": False, "checkout": True}, "keyId": "plat_1",
+    "issuer": "Cairn Blue on behalf of merchant mrc_cairn_demo", "signature": "a" * 64,
+}]}
+NO_MATCH = {"mode": "demo", "outcome": "no_match", "offers": []}
+
+
+def client(body: dict, seen: list | None = None, status: int = 200, tz: str = "UTC") -> DemoDiscoverIoxClient:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if seen is not None:
+            seen.append(request)
+        return httpx.Response(status, json=body)
+
+    return DemoDiscoverIoxClient("https://iox.invalid", "read-only-token", event_tz=tz, transport=httpx.MockTransport(handler))
+
+
+def test_request_matches_iox_example() -> None:
+    seen: list[httpx.Request] = []
+    client(NO_MATCH, seen).match_intent("camp stove", {})
+    req = seen[0]
+    assert req.method == "GET" and req.url.path == "/demo/discover"
+    assert req.url.params["intent"] == "camp stove"
+    assert req.headers["authorization"] == "Bearer read-only-token"
+
+
+def test_match_maps_only_returned_fields() -> None:
+    result = client(MATCH).match_intent("camp stove", {})
+    offer = result.offer
+    assert result.status == "match" and offer is not None
+    assert offer.offer_id == "off_demo_example" and offer.item_title == "Demo camp stove"
+    assert offer.price_display == "$89.99"  # IOX prices are USD only
+    assert offer.claim_cutoff == "Jan 10, 2027 6:43 PM UTC"
+    assert offer.version == "a" * 64
+    assert offer.pickup_location is None and offer.merchant_name is None  # not in IOX response
+
+
+def test_expiry_shown_in_event_timezone() -> None:
+    assert client(MATCH, tz="America/New_York").match_intent("x", {}).offer.claim_cutoff == "Jan 10, 2027 1:43 PM EST"
+
+
+def test_discount_shown_when_base_price_higher() -> None:
+    body = {**MATCH, "offers": [{**MATCH["offers"][0], "offerPrice": 59.99, "basePrice": 89.99}]}
+    assert client(body).match_intent("x", {}).offer.price_display == "$59.99 (was $89.99)"
+
+
+def test_no_match() -> None:
+    assert client(NO_MATCH).match_intent("ceramic mug", {}).status == "no_match"
+
+
+def test_errors_are_safe() -> None:
+    with pytest.raises(IoxError, match="HTTP 401"):
+        client({}, status=401).match_intent("x", {})
+    with pytest.raises(IoxError):
+        client({"outcome": "weird"}).match_intent("x", {})
+    with pytest.raises(IoxError, match="not part"):
+        client(MATCH).claim_offer("o", "v", "k")
+
+
+def test_end_to_end_reply_text(tmp_path: Path) -> None:
+    flow = ShopFlow(client(MATCH), SessionStore(tmp_path / "s.json"), id_salt="x")
+    reply = flow.handle("I need a camp stove", thread_id="t1")
+    assert reply == "(IOX test) Demo camp stove\nPrice: $89.99\nOffer ends: Jan 10, 2027 6:43 PM UTC"
+    assert "signature" not in reply and "a" * 10 not in reply and "Pickup" not in reply
+
+    no = ShopFlow(client(NO_MATCH), SessionStore(tmp_path / "n.json"), id_salt="x")
+    assert no.handle("ceramic mug", thread_id="t1") == "(IOX test) I couldn't find a live offer for that right now."
+
+
+def test_phone_number_not_sent_in_query(tmp_path: Path) -> None:
+    seen: list[httpx.Request] = []
+    ShopFlow(client(NO_MATCH, seen), SessionStore(tmp_path / "s.json"), id_salt="x").handle(
+        "camp stove, call 917 555 0123", thread_id="t1")
+    assert "5550123" not in str(seen[0].url)
+
+
+def test_free_and_thousands() -> None:
+    free = {**MATCH, "offers": [{**MATCH["offers"][0], "offerPrice": 0, "basePrice": 0}]}
+    assert client(free).match_intent("x", {}).offer.price_display == "Free"
+    big = {**MATCH, "offers": [{**MATCH["offers"][0], "offerPrice": 1250, "basePrice": 1250}]}
+    assert client(big).match_intent("x", {}).offer.price_display == "$1,250.00"

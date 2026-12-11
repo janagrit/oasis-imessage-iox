@@ -11,6 +11,8 @@ from pydantic import BaseModel
 from oasis_imessage.config import Settings
 from oasis_imessage.echo_worker import EchoWorker
 from oasis_imessage.models import NormalizedMessage
+from oasis_imessage.mcp_server import add_mcp_routes
+from oasis_imessage.shop_flow import ShopFlow
 
 
 class ToolEchoRequest(BaseModel):
@@ -20,6 +22,17 @@ class ToolEchoRequest(BaseModel):
     sender_id: str | None = None
 
 
+class ShopToolRequest(BaseModel):
+    """Body the Oasis teammate sends for every shopper iMessage."""
+
+    text: str
+    thread_id: str
+    message_id: str | None = None
+    category: str | None = None
+    pickup_today: bool | None = None
+    time: str | None = None
+
+
 def _verify_webhook_secret(expected: str | None, provided: str | None) -> None:
     if not expected:
         return
@@ -27,7 +40,7 @@ def _verify_webhook_secret(expected: str | None, provided: str | None) -> None:
         raise HTTPException(status_code=401, detail="Invalid or missing X-Webhook-Secret")
 
 
-def create_app(worker: EchoWorker, settings: Settings) -> FastAPI:
+def create_app(worker: EchoWorker | None, settings: Settings, shop: ShopFlow | None = None) -> FastAPI:
     app = FastAPI(
         title="Oasis iMessage Integration (Phase 1 Echo)",
         version="0.1.0",
@@ -37,7 +50,8 @@ def create_app(worker: EchoWorker, settings: Settings) -> FastAPI:
     def healthz() -> dict[str, Any]:
         return {
             "status": "ok",
-            "org_id": worker.org_id,
+            "org_id": worker.org_id if worker else None,
+            "shop_tool": shop is not None,
             "inbound_mode": settings.inbound_mode,
             "reply_mode": settings.reply_mode,
         }
@@ -62,6 +76,8 @@ def create_app(worker: EchoWorker, settings: Settings) -> FastAPI:
                 detail="Payload missing identifiable message id or room_id",
             )
 
+        if worker is None:
+            raise HTTPException(status_code=404, detail="Echo worker not enabled")
         reply = worker.handle_inbound(norm)
         return {
             "processed": reply is not None,
@@ -79,7 +95,7 @@ def create_app(worker: EchoWorker, settings: Settings) -> FastAPI:
         _verify_webhook_secret(settings.webhook_secret, x_webhook_secret)
         room_id = body.room_id or settings.oasis_room_id or "teammate-tool-thread"
 
-        if body.message_id:
+        if body.message_id and worker is not None:
             synthetic = NormalizedMessage(
                 message_id=body.message_id,
                 room_id=room_id,
@@ -108,5 +124,27 @@ def create_app(worker: EchoWorker, settings: Settings) -> FastAPI:
             "reply": reply_text,
             "room_id": room_id,
         }
+
+    if shop is not None:
+
+        @app.post("/tools/shop")
+        def teammate_shop_tool(
+            body: ShopToolRequest,
+            x_webhook_secret: str | None = Header(default=None),
+        ) -> dict[str, Any]:
+            """Teammate tool: pass the shopper's message, get the exact reply to send back.
+
+            POST only, with the shared secret. A GET or link preview can never reach the claim.
+            """
+            if not settings.webhook_secret:
+                raise HTTPException(status_code=503, detail="OASIS_WEBHOOK_SECRET must be set for /tools/shop")
+            _verify_webhook_secret(settings.webhook_secret, x_webhook_secret)
+            hints = {k: v for k, v in {"category": body.category, "pickup_today": body.pickup_today, "time": body.time}.items() if v is not None}
+            reply = shop.handle(body.text, thread_id=body.thread_id, delivery_id=body.message_id, hints=hints)
+            return {"reply": reply, "send_verbatim": True}
+
+        if settings.mcp_path_token:
+            # Custom connector for the Oasis teammate: POST /mcp/{MCP_PATH_TOKEN}
+            add_mcp_routes(app, shop, settings.mcp_path_token)
 
     return app

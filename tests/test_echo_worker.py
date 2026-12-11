@@ -203,3 +203,28 @@ def test_webhook_and_teammate_tool_modes(tmp_path: Path) -> None:
         assert tool_resp.json()["reply"] == "echo: hello tool"
 
     client.close()
+
+
+def test_oasis_system_and_chief_of_staff_messages_are_not_echoed(tmp_path: Path) -> None:
+    """Shape seen in live discovery: onboarding posts use sender_type=chief_of_staff, message_type=system."""
+    backend = FakeOasisBackend(newest_first=True)
+    client, worker = _make_worker(backend, tmp_path / "state.json")
+    try:
+        assert worker.poll_once() == []
+        backend._seq += 1
+        backend.messages.append(
+            {
+                "id": f"msg_sys_{backend._seq}",
+                "room_id": "room_imsg_1",
+                "content": "Oasis onboarding, not a message from the owner.",
+                "sender_id": "00000000-0000-0000-0000-000000000001",
+                "sender_type": "chief_of_staff",
+                "message_type": "system",
+                "sent_at": "2026-12-11T12:30:00Z",
+            }
+        )
+        backend.add_inbound("ping", created_at="2026-12-11T12:31:00Z")
+        assert worker.poll_once() == ["echo: ping"]
+        assert backend.posted_History == [("room_imsg_1", "echo: ping")]
+    finally:
+        client.close()

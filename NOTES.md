@@ -5,26 +5,64 @@
 > Run `uv run python -m oasis_imessage.discover check` and `uv run python -m oasis_imessage.discover watch --save-fixture` while sending a test iMessage from a real iPhone, then update items 1–5 below.
 
 1. **How is iMessage attached to the teammate? Which identifier does a thread map to (`room_id`, phone/handle, or both)?**
-   - Status: `PENDING LIVE DISCOVERY`
-   - Finding: _TBD (check Oasis UI teammate channel settings + `discover check` output)_
+   - Status: `CONNECTED (UI)` — confirmed 2026-12-11
+   - Finding: The Oasis UI (Teammate page → card at the bottom → **Messaging → iMessage → ⋯**) shows **cairnblue** (`bac3ab97-c220-4541-b82c-8c9efcb7535b`) connected to iMessage, with its number shown there (ends in `3954`). The channel dialog says "Number assigned", the owner's phone is "Verified", and only phones registered in Oasis can DM the agent. In group chats, anyone can talk to it if at least one member is registered. The REST agent object still returns `imessage_phone_number: null`, so **don't use that field to detect iMessage**. The number is probably a shared Oasis line rather than one assigned to the agent. No room is tagged as iMessage yet (`mirror_kind=None` everywhere). Room mapping is still to be learned from the first live text.
 
 2. **When a text arrives, where does it appear (`GET /organizations/{org_id}/rooms` & `GET /rooms/{room_id}/messages`)?**
-   - Status: `PENDING LIVE DISCOVERY`
-   - Finding: _TBD (run `discover watch --save-fixture` and send a test text)_
+   - Status: `NOT VISIBLE` (tested 2026-12-11 12:49–12:54)
+   - Finding: The owner texted `ping` to cairnblue's iMessage number. Nothing new showed up in any room the API lists, and nothing showed up in the Oasis web chat either. The API doesn't see iMessage threads as rooms, which matches the brief's warning not to assume room APIs deliver iMessages. **Update (1:15 PM):** a blue-bubble iMessage `ping` from the owner's registered phone was Read, and the teammate replied `Pong again. Still here` in the same iMessage thread. The contact shows as "Oasis". So iMessage → teammate → iMessage **works**. The watcher still saw nothing, which confirms iMessage threads can't be seen through REST rooms.
 
 3. **Does `POST /rooms/{room_id}/messages` deliver back to iMessage, or only into the Oasis room?**
-   - Status: `PENDING LIVE DISCOVERY`
-   - Finding: _TBD (run `discover reply --room <room_id> --text "echo: test"` and check iPhone)_
+   - Status: `NO — stays in the Oasis web room` (2026-12-11)
+   - Finding: At 17:57:04 UTC, `echo: discovery test` was posted to the cairnblue web DM room (`d1c6b1d8-…`) through the API key. It arrived as `sender_type: human` with no idempotency key, which matches `discover reply`. This session didn't run it, so another session or tool must have. cairnblue answered in the same web room at 17:57:12 with `Echo: discovery test` (`extras.cortex_voice: "outbox"`). The owner confirmed **neither message arrived on the iPhone**. So REST room posts don't reach iMessage, and the teammate's answer to a web-room post stays in the web room. A side effect worth knowing: a human-type post through the API makes the teammate reply.
 
 4. **Is there an event trigger for "new message" (`list_workflow_trigger_types`)? Can its action call our HTTP endpoint or a teammate tool?**
-   - Status: `PENDING LIVE DISCOVERY`
-   - Finding: _TBD (check `discover check` schedule/trigger inspection + Oasis MCP `list_workflow_trigger_types`)_
+   - Status: `PARTIAL` (probed 2026-12-11)
+   - Finding: `GET /organizations/{org_id}/workflows` exists (empty: `items=[]`, `schedules=[]`). `/schedules`, `/workflow-trigger-types` and `/openapi.json` return 404. Agents carry a `composio_triggers` list (empty), which is a possible trigger hook. The Oasis MCP (`mcp.joinoasis.com/mcp`) returns 401 with the workspace API key, because it needs separate auth. Until a trigger is confirmed, keep `FALLBACK: polling`.
 
 5. **What does the message object look like (`id`, `sender`, `text`/`content`, `timestamp`)?**
-   - Status: `PENDING LIVE DISCOVERY`
+   - Status: `PARTIAL` (probed 2026-12-11; still need a real iMessage sample)
+   - Finding (web DM message shape): `id`, `room_id`, `sender_id`, `sender_type` (e.g. `chief_of_staff`), `message_type` (e.g. `system`), `content`, `sent_at`, `idempotency_key`, `reply_to_message_id`, `thread_root_message_id`, `attachments`, `extras`.
    - Raw redacted sample: `fixtures/inbound_message.json` _(generated automatically via `--save-fixture`)_
 
 ---
+
+## IOX iMessage build (2026-12-11)
+
+**Built and tested locally (rehearsal):**
+- `src/oasis_imessage/iox_client.py`: matchIntent, claimOffer and getOffer over HTTP. Routes are **proposed** and configurable via `IOX_*_PATH`. `MockIoxClient` is for rehearsal only.
+- `src/oasis_imessage/shop_flow.py`: Discover → Review → Claim → pass link. Replies are built only from IOX fields. CLAIM is tied to the offer version shown in that thread, with one idempotency key per (thread, offer, version). Repeated delivery IDs get the cached reply. Expired, sold-out, closed and stale offers get a state reply and no claim. Shopper text is never stored, and IDs are stored as HMACs.
+- `POST /tools/shop` (needs the secret header, POST only, so a GET can't claim): `python -m oasis_imessage.shop_server serve`
+- Local rehearsal: `python -m oasis_imessage.shop_server rehearse`. Every reply is prefixed "(rehearsal, not live IOX)".
+- Teammate prompt draft: `docs/teammate_system_prompt.md` (not applied to any teammate).
+- Tests: `tests/test_shop_flow.py` (match, no match, clarify, exactly one claim, double/retried CLAIM, states, stale version, TTL, pass link via PASS, IOX down, GET can't claim, WalletWallet key refused).
+
+**Lead on the entry path (from the teammate itself, over iMessage):** asked "Are you connected to IOX?", cairnblue replied that IOX isn't an app it can connect directly, but *"If it has a custom connector, send me its server URL (no passwords or keys) and I'll set up a link for you to connect it."* That points to a **custom connector by server URL**, most likely an MCP server. Next step: expose `iox_shop` as a remote MCP tool at a public HTTPS URL, then confirm with Oasis how connector auth works.
+
+**Step 3 done: custom connector built (2026-12-11).** `src/oasis_imessage/mcp_server.py` serves a minimal MCP (Streamable HTTP, JSON responses) at `POST /mcp/<MCP_PATH_TOKEN>` with one tool, `iox_shop`. The URL token is the only credential, because the teammate asked for a URL with "no passwords or keys". A wrong token gets a 404. The uvicorn access log is off because it printed the token. The first token was rotated after it leaked during the smoke test. Secrets are created with `shop_server init-secrets`. Tests: `tests/test_mcp_server.py`.
+
+**IOX reply (2026-12-11):** Milestone 1 is **discovery only**: create one offer in the IOX dashboard, text through Oasis, and get that same offer back. IOX has no verified hosted URL yet. They'll send the exact route, request/response and a test offer once it's verified. The read-only credential will come through a secure channel. Offer lookup by ID, CLAIM and Wallet are **not** part of the first connection. Test replies must be labeled, and shopper phone numbers must never reach IOX.
+→ Code: `SHOP_PHASE=discovery` (default) calls only matchIntent. It shows match or no-match with no CLAIM line, answers CLAIM/PASS with "not available yet", labels live replies "(IOX test)", and scrubs phone numbers from the text before it goes to IOX. `SHOP_PHASE=full` keeps the claim/Wallet flow ready for later.
+
+**Architecture decision (2026-12-11, Allyn):** **IOX hosts the MCP connector, and cairnblue connects to it directly.** Path: iPhone → cairnblue → IOX hosted MCP → iMessage reply. No Cloudflare tunnel, and our own server is not in the path for milestone 1. (The tunnel attempt failed anyway, because this network blocks Cloudflare's port 7844 over both UDP and TCP.)
+- Our deliverables now: `python -m oasis_imessage.iox_mcp_check` checks IOX's MCP URL (connect, list tools, send a sample request, `--expect` the dashboard offer title; it refuses claim/wallet tools and masks phone numbers). Also `docs/teammate_system_prompt.md` (the cairnblue prompt, not applied yet) and `docs/phone_test_checklist.md`.
+- Kept as fallback / later phases: `mcp_server.py` + `shop_flow.py` (our own connector, with claim/Wallet logic behind `SHOP_PHASE=full`).
+
+**IOX demo discovery contract (Reed, 2026-12-11). HTTP examples tested locally by IOX, NOT the MCP contract, and not hosted yet:**
+`GET /demo/discover?intent=<text>` with `Authorization: Bearer <read-only-agent-token>` returns `{"mode":"demo","outcome":"match"|"no_match","offers":[{offerId, productSku, title, offerPrice, basePrice, expiresAt (ISO UTC), delivery{wallet,checkout}, keyId, issuer, signature}]}`.
+→ Implemented as `DemoDiscoverIoxClient` (`IOX_API_STYLE=demo-discover`, the default) and tested with IOX's own examples in `tests/test_iox_demo_discover.py`. The reply shows only title, price in USD (`$89.99`; **USD only, confirmed 2026-12-11**; "was $X" if `basePrice` is higher) and "Offer ends" (`expiresAt` in `IOX_EVENT_TZ`). The signature is used as the offer version but is never shown or verified.
+**Gaps vs. the brief (ask IOX):** no pickup place/time, no merchant display name (only `issuer` with a merchant ID), no details/Base44 link, and no "clarify" outcome. Is `expiresAt` the claim cutoff? `delivery.checkout: true` conflicts with "no checkout in this build". Also, the shopper's text goes in the URL query string, where it lands in access logs, so POST would be better. What MCP tool name and schema will the hosted version have?
+
+**Blockers (we need answers from other people):**
+1. **Oasis staff: what is the supported iMessage entry path?** The public docs give teammates Composio toolkits only (`composio_toolkits`). They document no custom HTTP tool, no per-agent MCP URL, no workflow HTTP action, and no iMessage trigger. Questions to ask:
+   - Can a teammate call our HTTPS endpoint as a tool? If so, how are the URL and secret header configured?
+   - Does the tool call give us a stable thread ID and message ID?
+   - Is the tool's result sent back in the same iMessage thread?
+   - Can outside phones (judges) message the teammate, or only phones registered in Oasis? The channel dialog says only registered phones can DM it, but group chats work if one member is registered.
+2. **IOX team:** the real routes, auth scheme and response shapes for matchIntent, claimOffer and getOffer. Is the idempotency key accepted as a header? Does the claim response include `pass_install_url`, or does that arrive later?
+3. **Public HTTPS URL** for `/tools/shop` (tunnel or deployment) once (1) is answered.
+
+**Live iMessage round trip: NOT VERIFIED.** Until it is, everything above is a rehearsal.
 
 ## Chosen Inbound & Reply Path
 
