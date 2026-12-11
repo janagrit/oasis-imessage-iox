@@ -63,6 +63,8 @@
 - Waiting on: a **public address for our handler** so cairnblue can call it (tunnel blocked/declined; needs a cloud host).
 - Secret store / runtime identity today: `.env` on the owner's Mac (mode 600, gitignored), and the process runs as the owner's macOS user. A hosted deploy should use the platform's secret manager instead.
 
+**IOX hosted MCP found (2026-12-11):** `https://cairn-offer-demo-ekmrgacjeq-ue.a.run.app/mcp` (server `cairn-offer-demo-discovery` 0.1.0, protocol 2025-06-18). It needs the read-only bearer (401 without it) and has one tool, `search_offers(intent)`. Checked from the Mac: `Home Tour` → `ofr_HOMETOURDEMO1`, `ceramic mug` → no_match. **So cairnblue can connect to IOX directly through Oasis Settings → Connections → custom MCP, and our handler doesn't need hosting.** Open question: IOX must approve storing the bearer in the Oasis connection, because their note said server-side only and "not an MCP connection". The live prompt is `docs/teammate_system_prompt.md`.
+
 **Blockers (we need answers from other people):**
 1. **Oasis staff: what is the supported iMessage entry path?** The public docs give teammates Composio toolkits only (`composio_toolkits`). They document no custom HTTP tool, no per-agent MCP URL, no workflow HTTP action, and no iMessage trigger. Questions to ask:
    - Can a teammate call our HTTPS endpoint as a tool? If so, how are the URL and secret header configured?
