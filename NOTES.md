@@ -67,7 +67,7 @@
 
 **✅ LIVE iMessage round trip VERIFIED (2026-12-11):** the owner texted `Home Tour` from the registered iPhone, and cairnblue replied in the same thread with the IOX demo match. Path: Oasis connection (custom MCP, read-only bearer entered by the owner) → IOX `search_offers`. Setup: the connection was added in Settings → Connections and attached to cairnblue via Add tools ("Read + Write · Auto: Off"; the bearer is read-only and the server exposes only `search_offers`). cairnblue runs `docs/teammate_system_prompt.md`.
 - Offer-ID agreement: the iMessage reply shows the title only (by design). `ofr_HOMETOURDEMO1` was confirmed for the same server and phrase from the Mac (both HTTP and MCP). Agreement on the phone path itself still needs IOX's logs or the Oasis tool-call trace.
-- Still to report: `ceramic mug` from the phone (expect no-match).
+- **`ceramic mug` from the phone: ✅ no-match reply landed in the same thread.** Both checks in the IOX test pass on the iPhone.
 
 **Blockers (we need answers from other people):**
 1. **Oasis staff: what is the supported iMessage entry path?** The public docs give teammates Composio toolkits only (`composio_toolkits`). They document no custom HTTP tool, no per-agent MCP URL, no workflow HTTP action, and no iMessage trigger. Questions to ask:
