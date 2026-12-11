@@ -69,6 +69,8 @@
 - Offer-ID agreement: the iMessage reply shows the title only (by design). `ofr_HOMETOURDEMO1` was confirmed for the same server and phrase from the Mac (both HTTP and MCP). Agreement on the phone path itself still needs IOX's logs or the Oasis tool-call trace.
 - **`ceramic mug` from the phone: ✅ no-match reply landed in the same thread.** Both checks in the IOX test pass on the iPhone.
 
+**iMessage group chats: NOT working (2026-12-11).** In an all-iPhone group (owner, who is registered, plus one unregistered iPhone user plus cairnblue's number), nobody got a reply, the owner included. There were no pending approvals. Asked in the web chat, cairnblue said no group message reached it ("the only iMessage thread I see is ours"). So the Oasis channel isn't delivering group messages, despite the settings text. Question sent to Oasis support. Direct messages only work from phones registered in Oasis. Demo fallback: the owner's phone, or add judges as workspace members with their phones registered.
+
 **Blockers (we need answers from other people):**
 1. **Oasis staff: what is the supported iMessage entry path?** The public docs give teammates Composio toolkits only (`composio_toolkits`). They document no custom HTTP tool, no per-agent MCP URL, no workflow HTTP action, and no iMessage trigger. Questions to ask:
    - Can a teammate call our HTTPS endpoint as a tool? If so, how are the URL and secret header configured?
