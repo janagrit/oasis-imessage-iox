@@ -1,54 +1,91 @@
-# Oasis + IOX iMessage Integration (Phase 1: Discovery & Round-Trip Echo)
+# Oasis iMessage Assistant & Custom MCP Toolkit
 
-Phase 1 proves end-to-end iMessage round-trip delivery through Oasis before starting Phase 2 (IOX intent matching).
+Personal iMessage integration powered by an **Oasis** AI teammate (`cairnblue`), with a local Python toolkit for inspecting/updating your Oasis workspace via REST API and exposing custom **MCP (Model Context Protocol)** tools over HTTPS.
+
+*(Previously wired to IOX for event offer discovery; now disconnected from IOX for standalone use.)*
+
+---
+
+## How It Works Now
+
+```text
+iPhone (iMessage)  <──>  Oasis Cloud Teammate ("cairnblue")  ──(optional)──>  Custom MCP Server (/mcp/<token>)
+```
+
+1. **Direct iMessage Chat (Active Now — Cloud Only):**
+   - Your registered iPhone texts `cairnblue`'s Oasis iMessage number.
+   - Oasis routes the message to `cairnblue` (`claude-sonnet` / Cortex) using its general-purpose personal assistant system prompt.
+   - Replies arrive directly in the same iMessage thread—no local server needs to be running for normal chat.
+   - *Note:* Oasis REST room APIs (`GET/POST /rooms/{id}/messages`) only see Oasis web-chat rooms, not iMessage threads. Custom capabilities reach iMessage by attaching **MCP servers** (or Composio toolkits) to the Oasis teammate.
+
+2. **Custom Tools via MCP (Optional Backend in This Repo):**
+   - [`src/oasis_imessage/mcp_server.py`](src/oasis_imessage/mcp_server.py) implements a stateless **Streamable-HTTP MCP server** (`POST /mcp/<MCP_PATH_TOKEN>`).
+   - Because Oasis custom connectors take a server URL with no auth headers, the secret `<MCP_PATH_TOKEN>` in the URL acts as a constant-time verified credential (returning `404` on mismatch and disabling Uvicorn access logs so tokens never leak).
+   - Expose this server publicly (e.g., Cloud Run, Fly.io, Railway, ngrok) and add `https://<your-host>/mcp/<MCP_PATH_TOKEN>` in **Oasis → Settings → Connections** to give your iMessage assistant custom Python tools.
+
+3. **Workspace & Agent Management via Oasis REST API:**
+   - [`src/oasis_imessage/oasis_client.py`](src/oasis_imessage/oasis_client.py) wraps `https://api.joinoasis.com/api/v1` (`X-API-Key` auth, retries, secret/PII redaction).
+   - Supports inspecting orgs, agents, and web rooms (`GET /me/organization`, `GET /organizations/{org_id}/agents`, `GET /agents/{agent_id}`) as well as updating agent configuration/prompts (`PUT /agents/{agent_id}`).
+
+---
 
 ## Quick Setup
 
-1. Create a dedicated workspace API key in Oasis (**Settings → API**, label: `imessage-integration`).
-2. Configure `.env` locally (never committed):
+1. Create a workspace API key in Oasis (**Settings → API**).
+2. Configure `.env` locally (gitignored, `chmod 600`):
    ```bash
    cp .env.example .env
    # Set OASIS_API_KEY=<your-key> in .env
    ```
-
-## Step 1: Run Phase 1.1 Discovery (~5 min)
-
-1. **Inspect workspace, teammates, rooms, and schedules/triggers:**
+3. Generate local webhook / MCP path secrets if running the custom server:
    ```bash
-   .venv/bin/python -m oasis_imessage.discover check
+   .venv/bin/python -m oasis_imessage.shop_server init-secrets
    ```
-2. **Watch rooms while sending a test iMessage from an iPhone (saves redacted fixture):**
-   ```bash
-   .venv/bin/python -m oasis_imessage.discover watch --save-fixture
-   ```
-   *(If you already sent the text, add `--inspect-latest --duration 0` to inspect & redact the latest message.)*
-3. **Test whether `POST /rooms/{room_id}/messages` delivers back to iMessage:**
-   ```bash
-   .venv/bin/python -m oasis_imessage.discover reply --room <room_id> --text "echo: discovery test"
-   ```
-4. Record answers 1–5 at the top of `NOTES.md`.
 
-## Step 2: Run Phase 1.3 Echo Worker & Phone Tests (Tests #1–#3)
+---
 
-Set `OASIS_ROOM_ID=<room_id>` (optional; defaults to watching active rooms) and `OASIS_AGENT_ID=<agent_id>` in `.env`, then start the worker:
+## Useful Commands
 
+### Inspect Workspace, Agents & Web Rooms
 ```bash
-.venv/bin/python -m oasis_imessage
+.venv/bin/python -m oasis_imessage.discover check
 ```
 
-- **Test 1:** Send `"ping"` from iPhone → expect `"echo: ping"` in the same thread within ~10s.
-- **Test 2:** Send 3 fast texts (`"one"`, `"two"`, `"three"`) → expect 3 echoes in order, no duplicates.
-- **Test 3:** Stop (`Ctrl+C`) and restart the worker → expect zero old messages reprocessed.
+### Update Agent System Prompt via API
+```python
+from oasis_imessage.config import Settings
+from oasis_imessage.oasis_client import OasisClient
 
-### Switching Inbound / Reply Modes After Discovery
+settings = Settings.from_env()
+with OasisClient(settings.oasis_api_key, base_url=settings.oasis_base_url) as client:
+    client.request(
+        "PUT",
+        "/agents/bac3ab97-c220-4541-b82c-8c9efcb7535b",
+        json_body={"system_prompt": "Your custom iMessage assistant instructions..."},
+    )
+```
 
-- **Option A (Event trigger webhook):** set `OASIS_INBOUND_MODE=webhook` (listens on `POST /inbound/oasis`).
-- **Option B (Teammate HTTP tool):** set `OASIS_INBOUND_MODE=teammate-tool` (listens on `POST /tools/echo`).
-- **If REST room posts don't reach iMessage (`FALLBACK: teammate-sends`):** set `OASIS_REPLY_MODE=teammate-sends`.
-- **Default (`FALLBACK: polling`):** `OASIS_INBOUND_MODE=polling` polls `GET /rooms/{room_id}/messages` every 2.5s.
+### Run the Custom MCP / Webhook Server Locally
+```bash
+.venv/bin/python -m oasis_imessage.shop_server serve
+# Serves POST /mcp/<MCP_PATH_TOKEN> on PORT (default 8080)
+```
 
-## Running Automated Tests
-
+### Run Automated Tests
 ```bash
 .venv/bin/pytest -v
 ```
+
+---
+
+## Repository Layout
+
+| File | Purpose |
+|---|---|
+| `src/oasis_imessage/oasis_client.py` | Oasis REST API v1 client (`GET/PUT` agents, orgs, web rooms) |
+| `src/oasis_imessage/mcp_server.py` | Stateless Streamable-HTTP MCP server (`POST /mcp/{token}`) for custom iMessage tools |
+| `src/oasis_imessage/discover.py` | CLI to inspect Oasis workspace, teammates, rooms, and triggers |
+| `src/oasis_imessage/redaction.py` | Secret & phone-number redaction filter for logs and payloads |
+| `src/oasis_imessage/webhook_server.py` | FastAPI app wiring `/healthz`, webhook routes, and MCP routes |
+| `src/oasis_imessage/echo_worker.py` | Oasis web-room polling/echo worker with persistent deduplication |
+| `src/oasis_imessage/iox_*.py`, `shop_*.py` | Legacy IOX shopping/offer flow modules (kept as reference or ready to remove) |
