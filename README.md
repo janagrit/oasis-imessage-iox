@@ -1,77 +1,71 @@
-# Oasis iMessage Assistant & Custom MCP Toolkit
+# Moisha + Oasis iMessage Integration
 
-Personal iMessage integration powered by an **Oasis** AI teammate (`cairnblue`), with a local Python toolkit for inspecting/updating your Oasis workspace via REST API and exposing custom **MCP (Model Context Protocol)** tools over HTTPS.
-
-*(Previously wired to IOX for event offer discovery; now disconnected from IOX for standalone use.)*
+iMessage & MCP backend for **[Moisha](https://github.com/janagrit/Moisha)** — an AI-powered short-term rental revenue and Airbnb competitor-monitoring advisor for US properties.
 
 ---
 
-## How It Works Now
+## Architecture
 
 ```text
-iPhone (iMessage)  <──>  Oasis Cloud Teammate ("cairnblue")  ──(optional)──>  Custom MCP Server (/mcp/<token>)
+iPhone (iMessage) / Daily Schedule
+        │
+        ▼
+Oasis Teammate ("Moisha")  ──(optional Gmail alerts)
+        │
+        ▼  HTTPS Streamable MCP (`POST /mcp/<MCP_PATH_TOKEN>`)
+Moisha MCP Server (FastAPI)
+        ├── US-only property & ZIP validation + Nominatim geocoding
+        ├── Strict comparable matcher (exact-BR entire homes vs ±1 BR secondary; studios/rooms excluded)
+        ├── Live public Airbnb room & neighborhood map price checker
+        └── Persistent competitor & price-change history (`.state/moisha_state.json`)
 ```
-
-1. **Direct iMessage Chat (Active Now — Cloud Only):**
-   - Your registered iPhone texts `cairnblue`'s Oasis iMessage number.
-   - Oasis routes the message to `cairnblue` (`claude-sonnet` / Cortex) using its general-purpose personal assistant system prompt.
-   - Replies arrive directly in the same iMessage thread—no local server needs to be running for normal chat.
-   - *Note:* Oasis REST room APIs (`GET/POST /rooms/{id}/messages`) only see Oasis web-chat rooms, not iMessage threads. Custom capabilities reach iMessage by attaching **MCP servers** (or Composio toolkits) to the Oasis teammate.
-
-2. **Custom Tools via MCP (Optional Backend in This Repo):**
-   - [`src/oasis_imessage/mcp_server.py`](src/oasis_imessage/mcp_server.py) implements a stateless **Streamable-HTTP MCP server** (`POST /mcp/<MCP_PATH_TOKEN>`).
-   - Because Oasis custom connectors take a server URL with no auth headers, the secret `<MCP_PATH_TOKEN>` in the URL acts as a constant-time verified credential (returning `404` on mismatch and disabling Uvicorn access logs so tokens never leak).
-   - Expose this server publicly (e.g., Cloud Run, Fly.io, Railway, ngrok) and add `https://<your-host>/mcp/<MCP_PATH_TOKEN>` in **Oasis → Settings → Connections** to give your iMessage assistant custom Python tools.
-
-3. **Workspace & Agent Management via Oasis REST API:**
-   - [`src/oasis_imessage/oasis_client.py`](src/oasis_imessage/oasis_client.py) wraps `https://api.joinoasis.com/api/v1` (`X-API-Key` auth, retries, secret/PII redaction).
-   - Supports inspecting orgs, agents, and web rooms (`GET /me/organization`, `GET /organizations/{org_id}/agents`, `GET /agents/{agent_id}`) as well as updating agent configuration/prompts (`PUT /agents/{agent_id}`).
 
 ---
 
-## Quick Setup
+## MCP Tools Exposed to Moisha
 
-1. Create a workspace API key in Oasis (**Settings → API**).
-2. Configure `.env` locally (gitignored, `chmod 600`):
-   ```bash
-   cp .env.example .env
-   # Set OASIS_API_KEY=<your-key> in .env
-   ```
-3. Generate local webhook / MCP path secrets if running the custom server:
-   ```bash
-   .venv/bin/python -m oasis_imessage.shop_server init-secrets
-   ```
+| Tool | Description |
+|---|---|
+| `moisha_get_overview` | Returns registered US listing, primary comp average/range, `$` & `%` diff, pricing action state (`aligned`, `opportunity`, `needs_attention`), and top comps |
+| `moisha_register_property` | Registers a US listing via public Airbnb room URL (`https://www.airbnb.com/rooms/...`) or US address/ZIP + bedrooms + nightly price (rejects non-US locations) |
+| `moisha_update_my_price` | Updates your own nightly rate and recalculates positioning vs. neighborhood comps |
+| `moisha_add_competitor` | Adds a competitor manually or bulk-imports pasted Airbnb search results text, classifying into `primary`, `secondary`, or `excluded` |
+| `moisha_check_prices` | Checks live Airbnb map prices (when coordinates/room IDs exist) or records observed competitor rates, logging `$prev -> $new` (`%`) change events |
+| `moisha_get_price_changes` | Returns the recent competitor price-change activity feed |
 
 ---
 
-## Useful Commands
+## Quick Start
 
-### Inspect Workspace, Agents & Web Rooms
+### 1. Configure `.env`
 ```bash
-.venv/bin/python -m oasis_imessage.discover check
+cp .env.example .env
+# Add OASIS_API_KEY=<your-oasis-api-key> to .env
+.venv/bin/python -m oasis_imessage.moisha_server init-secrets
 ```
 
-### Update Agent System Prompt via API
-```python
-from oasis_imessage.config import Settings
-from oasis_imessage.oasis_client import OasisClient
-
-settings = Settings.from_env()
-with OasisClient(settings.oasis_api_key, base_url=settings.oasis_base_url) as client:
-    client.request(
-        "PUT",
-        "/agents/bac3ab97-c220-4541-b82c-8c9efcb7535b",
-        json_body={"system_prompt": "Your custom iMessage assistant instructions..."},
-    )
-```
-
-### Run the Custom MCP / Webhook Server Locally
+### 2. Create / Sync the `Moisha` Agent on Oasis
+Creates (or updates) the **Moisha** agent in your Oasis workspace using [`docs/moisha_agent_prompt.md`](docs/moisha_agent_prompt.md) and saves `OASIS_AGENT_ID` to `.env`:
 ```bash
-.venv/bin/python -m oasis_imessage.shop_server serve
-# Serves POST /mcp/<MCP_PATH_TOKEN> on PORT (default 8080)
+.venv/bin/python -m oasis_imessage.moisha_server sync-agent
+```
+Then on `https://joinoasis.com/agents/`:
+1. Open **Moisha** → **Messaging → iMessage** to attach your iMessage number.
+2. Once you deploy or tunnel this server over HTTPS, add `https://<your-host>/mcp/<MCP_PATH_TOKEN>` in **Oasis → Settings → Connections** and attach the Moisha MCP toolset to **Moisha**.
+
+### 3. Seed Demo Data (Optional) & Run the MCP Server
+```bash
+# Optional: load the Washington, DC 20002 3BR rowhouse sample dataset
+.venv/bin/python -m oasis_imessage.moisha_server seed-demo
+
+# Print current local market benchmark
+.venv/bin/python -m oasis_imessage.moisha_server status
+
+# Start FastAPI MCP server on PORT (default 8080)
+.venv/bin/python -m oasis_imessage.moisha_server serve
 ```
 
-### Run Automated Tests
+### 4. Run Automated Tests
 ```bash
 .venv/bin/pytest -v
 ```
@@ -80,12 +74,11 @@ with OasisClient(settings.oasis_api_key, base_url=settings.oasis_base_url) as cl
 
 ## Repository Layout
 
-| File | Purpose |
+| Path | Purpose |
 |---|---|
-| `src/oasis_imessage/oasis_client.py` | Oasis REST API v1 client (`GET/PUT` agents, orgs, web rooms) |
-| `src/oasis_imessage/mcp_server.py` | Stateless Streamable-HTTP MCP server (`POST /mcp/{token}`) for custom iMessage tools |
-| `src/oasis_imessage/discover.py` | CLI to inspect Oasis workspace, teammates, rooms, and triggers |
-| `src/oasis_imessage/redaction.py` | Secret & phone-number redaction filter for logs and payloads |
-| `src/oasis_imessage/webhook_server.py` | FastAPI app wiring `/healthz`, webhook routes, and MCP routes |
-| `src/oasis_imessage/echo_worker.py` | Oasis web-room polling/echo worker with persistent deduplication |
-| `src/oasis_imessage/iox_*.py`, `shop_*.py` | Legacy IOX shopping/offer flow modules (kept as reference or ready to remove) |
+| `src/oasis_imessage/moisha_service.py` | Moisha US validation, strict comparable matching, Airbnb extractor, and persistent store |
+| `src/oasis_imessage/mcp_server.py` | Stateless Streamable-HTTP MCP server (`POST /mcp/{token}`) exposing Moisha's 6 tools |
+| `src/oasis_imessage/moisha_server.py` | CLI (`serve`, `sync-agent`, `seed-demo`, `status`, `init-secrets`) |
+| `src/oasis_imessage/oasis_client.py` | Oasis REST API v1 client |
+| `src/oasis_imessage/redaction.py` | Secret & PII log/payload redaction |
+| `docs/moisha_agent_prompt.md` | Canonical Oasis system prompt for the **Moisha** agent |

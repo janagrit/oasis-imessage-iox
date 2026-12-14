@@ -1,4 +1,4 @@
-"""Custom-connector (MCP) endpoint: protocol handshake, tool call round trip, and URL-token access control."""
+"""Moisha MCP endpoint tests: protocol handshake, 6-tool round trip, and URL-token security."""
 
 from __future__ import annotations
 
@@ -8,110 +8,173 @@ import pytest
 from fastapi.testclient import TestClient
 
 from oasis_imessage.config import Settings
-from oasis_imessage.iox_client import MockIoxClient
-from oasis_imessage.shop_flow import SessionStore, ShopFlow
-from oasis_imessage.shop_server import init_secrets
+from oasis_imessage.moisha_server import init_secrets
+from oasis_imessage.moisha_service import MoishaService
 from oasis_imessage.webhook_server import create_app
 
-TOKEN = "t" * 40
-ASK = "I'm looking for a print I can pick up here today."
+TOKEN = "m" * 40
 
 
 @pytest.fixture()
-def setup(tmp_path: Path) -> tuple[TestClient, MockIoxClient]:
-    iox = MockIoxClient()
-    flow = ShopFlow(iox, SessionStore(tmp_path / "s.json"), id_salt="salt", phase="full")
-    settings = Settings(oasis_api_key="k", webhook_secret="w", mcp_path_token=TOKEN, state_path=tmp_path / "st.json")
-    return TestClient(create_app(None, settings, shop=flow)), iox
+def setup(tmp_path: Path) -> tuple[TestClient, MoishaService]:
+    moisha = MoishaService(tmp_path / "moisha_state.json", allow_network=False)
+    settings = Settings(
+        oasis_api_key="k",
+        webhook_secret="w",
+        mcp_path_token=TOKEN,
+        state_path=tmp_path / "st.json",
+        moisha_state_path=tmp_path / "moisha_state.json",
+    )
+    return TestClient(create_app(None, settings, moisha=moisha)), moisha
 
 
-def rpc(client: TestClient, method: str, params: dict | None = None, req_id: int | None = 1, token: str = TOKEN):
+def rpc(
+    client: TestClient,
+    method: str,
+    params: dict | None = None,
+    req_id: int | None = 1,
+    token: str = TOKEN,
+):
     body: dict = {"jsonrpc": "2.0", "method": method, "params": params or {}}
     if req_id is not None:
         body["id"] = req_id
     return client.post(f"/mcp/{token}", json=body)
 
 
-def call(client: TestClient, text: str, thread: str = "chat-1", mid: str | None = None) -> str:
-    args = {"text": text, "thread_id": thread} | ({"message_id": mid} if mid else {})
-    r = rpc(client, "tools/call", {"name": "iox_shop", "arguments": args})
-    assert r.status_code == 200 and r.json()["result"]["isError"] is False
-    return r.json()["result"]["content"][0]["text"]
+def call_tool(client: TestClient, name: str, arguments: dict | None = None) -> tuple[bool, str]:
+    r = rpc(client, "tools/call", {"name": name, "arguments": arguments or {}})
+    assert r.status_code == 200
+    res = r.json()["result"]
+    return res["isError"], res["content"][0]["text"]
 
 
-def test_handshake_and_tool_listing(setup) -> None:
+def test_handshake_and_moisha_tool_listing(setup) -> None:
     client, _ = setup
-    init = rpc(client, "initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "oasis"}})
-    assert init.json()["result"]["protocolVersion"] == "2025-03-26"
-    assert "tools" in init.json()["result"]["capabilities"]
+    init = rpc(
+        client,
+        "initialize",
+        {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "oasis"}},
+    )
+    assert init.json()["result"]["protocolVersion"] == "2025-06-18"
+    assert init.json()["result"]["serverInfo"]["name"] == "moisha-mcp"
     assert rpc(client, "notifications/initialized", req_id=None).status_code == 202
+
     tools = rpc(client, "tools/list").json()["result"]["tools"]
-    assert [t["name"] for t in tools] == ["iox_shop"]
-    assert tools[0]["inputSchema"]["required"] == ["text", "thread_id"]
+    names = [t["name"] for t in tools]
+    assert names == [
+        "moisha_get_overview",
+        "moisha_register_property",
+        "moisha_update_my_price",
+        "moisha_add_competitor",
+        "moisha_check_prices",
+        "moisha_get_price_changes",
+    ]
     assert rpc(client, "ping").json()["result"] == {}
 
 
-def test_unknown_protocol_version_gets_latest(setup) -> None:
+def test_full_moisha_mcp_workflow(setup) -> None:
     client, _ = setup
-    assert rpc(client, "initialize", {"protocolVersion": "1999-01-01"}).json()["result"]["protocolVersion"] == "2025-06-18"
+
+    # 1. Empty overview initially
+    is_err, text = call_tool(client, "moisha_get_overview")
+    assert not is_err and "No property registered" in text
+
+    # 2. Non-US property rejected
+    is_err, text = call_tool(
+        client,
+        "moisha_register_property",
+        {"address_or_zip": "Toronto, Canada", "bedrooms": 2, "nightly_price": 200},
+    )
+    assert is_err and "United States only" in text
+
+    # 3. Register US 3BR property in Austin, TX 78704
+    is_err, text = call_tool(
+        client,
+        "moisha_register_property",
+        {
+            "airbnb_url": "https://www.airbnb.com/rooms/31249608",
+            "address_or_zip": "Austin, TX 78704",
+            "name": "South Congress 3BR Bungalow",
+            "bedrooms": 3,
+            "nightly_price": 250,
+        },
+    )
+    assert not is_err and "South Congress 3BR Bungalow" in text
+
+    # 4. Add primary 3BR competitor and excluded studio
+    is_err, text = call_tool(
+        client,
+        "moisha_add_competitor",
+        {"name": "Travis Heights 3BR Home", "nightly_price": 300, "bedrooms": 3},
+    )
+    assert not is_err and "PRIMARY" in text
+
+    is_err, text = call_tool(
+        client,
+        "moisha_add_competitor",
+        {"name": "Bouldin Studio", "nightly_price": 140, "bedrooms": 0, "property_type": "studio"},
+    )
+    assert not is_err and "EXCLUDED" in text
+
+    # 5. Overview shows $300 primary average (studio excluded) -> $250 is -16.7% (opportunity)
+    is_err, text = call_tool(client, "moisha_get_overview")
+    assert not is_err
+    assert "$300/night avg" in text
+    assert "opportunity" in text
+
+    # 6. Check prices with an observed competitor drop ($300 -> $255)
+    is_err, text = call_tool(
+        client,
+        "moisha_check_prices",
+        {"observed_prices": {"Travis Heights": 255}},
+    )
+    assert not is_err and "$300 -> $255/night (-15.0%)" in text
+
+    # 7. Get price changes feed
+    is_err, text = call_tool(client, "moisha_get_price_changes", {"limit": 5})
+    assert not is_err and "Travis Heights 3BR Home" in text
+
+    # 8. Update host's own nightly price
+    is_err, text = call_tool(client, "moisha_update_my_price", {"nightly_price": 260})
+    assert not is_err and "Your rate: $260/night" in text
 
 
-def test_shop_round_trip_through_connector(setup) -> None:
-    client, iox = setup
-    offer = call(client, ASK, mid="m1")
-    assert "Reply CLAIM" in offer and offer.startswith("(rehearsal")
-    assert "claim is confirmed" in call(client, "CLAIM", mid="m2")
-    assert "already claimed" in call(client, "CLAIM", mid="m3")
-    assert len(iox.claims) == 1
-
-
-def test_wrong_token_is_indistinguishable_from_missing_route(setup) -> None:
-    client, iox = setup
-    r = rpc(client, "tools/call", {"name": "iox_shop", "arguments": {"text": "CLAIM", "thread_id": "x"}}, token="wrong")
-    assert r.status_code == 404
-    assert client.get("/mcp/wrong").status_code == 404
-    assert iox.claim_calls == 0
-
-
-def test_get_cannot_claim(setup) -> None:
-    client, iox = setup
-    call(client, ASK)
+def test_wrong_token_gets_404_and_get_gets_405(setup) -> None:
+    client, _ = setup
+    assert rpc(client, "ping", token="wrong-token").status_code == 404
+    assert client.get("/mcp/wrong-token").status_code == 404
     assert client.get(f"/mcp/{TOKEN}").status_code == 405
-    assert iox.claim_calls == 0
 
 
-def test_errors_are_jsonrpc_shaped(setup) -> None:
+def test_jsonrpc_error_shapes_and_batches(setup) -> None:
     client, _ = setup
-    assert rpc(client, "nope").json()["error"]["code"] == -32601
-    assert rpc(client, "tools/call", {"name": "other"}).json()["error"]["code"] == -32602
-    missing = rpc(client, "tools/call", {"name": "iox_shop", "arguments": {"text": "hi"}}).json()["result"]
-    assert missing["isError"] is True
-    bad = client.post(f"/mcp/{TOKEN}", content=b"{not json", headers={"content-type": "application/json"})
+    assert rpc(client, "unknown_method").json()["error"]["code"] == -32601
+    assert rpc(client, "tools/call", {"name": "unknown_tool"}).json()["error"]["code"] == -32602
+    bad = client.post(f"/mcp/{TOKEN}", content=b"{bad", headers={"content-type": "application/json"})
     assert bad.status_code == 400 and bad.json()["error"]["code"] == -32700
 
-
-def test_batch_requests(setup) -> None:
-    client, _ = setup
-    r = client.post(f"/mcp/{TOKEN}", json=[
-        {"jsonrpc": "2.0", "method": "notifications/initialized"},
-        {"jsonrpc": "2.0", "id": 7, "method": "ping"},
-    ])
-    assert r.json() == [{"jsonrpc": "2.0", "id": 7, "result": {}}]
+    batch = client.post(
+        f"/mcp/{TOKEN}",
+        json=[
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 9, "method": "ping"},
+        ],
+    )
+    assert batch.json() == [{"jsonrpc": "2.0", "id": 9, "result": {}}]
 
 
 def test_short_token_refused(tmp_path: Path) -> None:
-    flow = ShopFlow(MockIoxClient(), SessionStore(tmp_path / "s.json"), id_salt="salt")
+    moisha = MoishaService(tmp_path / "m.json", allow_network=False)
     with pytest.raises(ValueError):
-        create_app(None, Settings(oasis_api_key="k", webhook_secret="w", mcp_path_token="short"), shop=flow)
+        create_app(None, Settings(oasis_api_key="k", mcp_path_token="short"), moisha=moisha)
 
 
-def test_init_secrets_fills_only_missing_and_keeps_existing(tmp_path: Path) -> None:
+def test_init_secrets_preserves_existing(tmp_path: Path) -> None:
     env = tmp_path / ".env"
-    env.write_text("OASIS_API_KEY=keep-me\nSHOP_ID_SALT=existing\nMCP_PATH_TOKEN=\n")
+    env.write_text("OASIS_API_KEY=keep-me\nMCP_PATH_TOKEN=\n")
     added = init_secrets(env)
     assert added == ["OASIS_WEBHOOK_SECRET", "MCP_PATH_TOKEN"]
-    text = env.read_text()
-    assert "OASIS_API_KEY=keep-me" in text and "SHOP_ID_SALT=existing" in text
-    assert text.count("MCP_PATH_TOKEN=") == 1 and len(text.split("MCP_PATH_TOKEN=")[1].split()[0]) >= 40
+    content = env.read_text()
+    assert "OASIS_API_KEY=keep-me" in content
     assert init_secrets(env) == []
     assert oct(env.stat().st_mode)[-3:] == "600"

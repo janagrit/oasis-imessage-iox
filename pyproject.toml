@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "oasis-imessage-iox"
-version = "0.1.0"
-description = "Oasis + IOX iMessage integration (Phase 1: Discovery & Round-Trip Echo)"
+name = "oasis-imessage-moisha"
+version = "0.2.0"
+description = "Moisha + Oasis iMessage integration: AI short-term rental competitor monitoring & pricing MCP server"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
